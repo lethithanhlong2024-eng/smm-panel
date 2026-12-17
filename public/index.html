@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SMM Panel</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: system-ui, sans-serif; background: #0b1120; color: #f1f5f9; padding: 16px; }
+    .wrap { max-width: 960px; margin: 0 auto; display: grid; gap: 16px; }
+    .card { background: #111827; border: 1px solid #243247; border-radius: 14px; padding: 18px; }
+    h1, h2 { margin-bottom: 10px; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    @media (max-width: 720px) { .row { grid-template-columns: 1fr; } }
+    input, select, button { width: 100%; padding: 10px 12px; border-radius: 9px; border: 1px solid #334155; background: #0f172a; color: #f8fafc; margin-top: 6px; font-size: 14px; }
+    button { background: #0284c7; border: none; font-weight: 700; cursor: pointer; margin-top: 12px; }
+    button.alt { background: #334155; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+    th, td { border-bottom: 1px solid #1e293b; padding: 8px; text-align: left; word-break: break-word; }
+    .ok { color: #4ade80; } .err { color: #f87171; } .muted { color: #94a3b8; font-size: 13px; }
+    .hidden { display: none; }
+    .bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div id="authCard" class="card">
+      <h1>SMM Panel</h1>
+      <p class="muted">Đăng nhập hoặc tạo tài khoản để sử dụng dịch vụ.</p>
+      <div class="row" style="margin-top: 12px;">
+        <div>
+          <label class="muted">Tài khoản</label>
+          <input id="authUser" placeholder="vd: nguyenvana" />
+          <label class="muted">Mật khẩu</label>
+          <input id="authPass" type="password" placeholder="Tối thiểu 6 ký tự" />
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+            <button id="loginBtn" type="button">Đăng nhập</button>
+            <button id="regBtn" type="button" class="alt">Đăng ký</button>
+          </div>
+          <p id="authMsg" class="err" style="margin-top: 8px;"></p>
+        </div>
+      </div>
+    </div>
+
+    <div id="appArea" class="hidden">
+      <div class="card bar">
+        <div>
+          <strong id="meUser"></strong>
+          <span class="muted"> • Số dư: </span>
+          <strong id="meBalance" class="ok">0đ</strong>
+          <div class="muted">Cú pháp nạp tự động: <strong id="meSyntax"></strong></div>
+        </div>
+        <button id="logoutBtn" type="button" class="alt" style="width: auto; margin: 0;">Đăng xuất</button>
+      </div>
+
+      <div class="card">
+        <h2>Tạo đơn hàng</h2>
+        <select id="serviceSel"></select>
+        <p id="serviceNote" class="muted" style="margin-top: 6px;"></p>
+        <input id="orderLink" placeholder="https://..." />
+        <input id="orderQty" type="number" min="1" value="100" />
+        <p class="muted" style="margin-top: 8px;">Tạm tính: <strong id="estCost" class="ok">0đ</strong></p>
+        <button id="orderBtn" type="button">Đặt đơn ngay</button>
+        <p id="orderMsg" style="margin-top: 8px;"></p>
+      </div>
+
+      <div class="card" style="overflow-x: auto;">
+        <h2>Đơn hàng gần đây</h2>
+        <table>
+          <thead><tr><th>ID</th><th>Dịch vụ</th><th>Link</th><th>SL</th><th>Tiền</th><th>Hoàn</th><th>Trạng thái</th></tr></thead>
+          <tbody id="ordersBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const fmt = (n) => Number(n || 0).toLocaleString('vi-VN') + 'đ';
+    const $ = (id) => document.getElementById(id);
+    let services = [];
+
+    async function api(url, opts = {}) {
+      const res = await fetch(url, {
+        headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+        ...opts,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Có lỗi xảy ra');
+      return data;
+    }
+
+    async function doAuth(mode) {
+      $('authMsg').textContent = '';
+      try {
+        await api(`/api/auth/${mode}`, {
+          method: 'POST',
+          body: JSON.stringify({ username: $('authUser').value, password: $('authPass').value }),
+        });
+        await boot();
+      } catch (e) {
+        $('authMsg').textContent = e.message;
+      }
+    }
+
+    function updateEstimate() {
+      const s = services.find((x) => x.id === Number($('serviceSel').value));
+      const qty = parseInt($('orderQty').value, 10) || 0;
+      if (!s) return;
+      $('serviceNote').textContent = `${s.note || ''} • Min ${s.min_qty} - Max ${s.max_qty} • ${fmt(s.price_per_1000)}/1k`;
+      $('estCost').textContent = fmt(Math.ceil((qty * s.price_per_1000) / 1000));
+    }
+
+    function renderOrders(list) {
+      const tbody = $('ordersBody');
+      tbody.textContent = '';
+      list.forEach((o) => {
+        const tr = document.createElement('tr');
+        [o.id, `${o.platform} - ${o.service_name}`, o.link, o.quantity, fmt(o.charge), fmt(o.refunded_amount), o.status].forEach((val) => {
+          const td = document.createElement('td');
+          td.textContent = String(val);
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+    }
+
+    async function boot() {
+      try {
+        const me = await api('/api/me');
+        $('authCard').classList.add('hidden');
+        $('appArea').classList.remove('hidden');
+        $('meUser').textContent = `${me.username} (${me.role})`;
+        $('meBalance').textContent = fmt(me.balance);
+        $('meSyntax').textContent = me.deposit_syntax;
+
+        services = await api('/api/services');
+        const sel = $('serviceSel');
+        sel.textContent = '';
+        services.forEach((s) => {
+          const opt = document.createElement('option');
+          opt.value = s.id;
+          opt.textContent = `[${s.platform}] ${s.name} - ${fmt(s.price_per_1000)}/1k`;
+          sel.appendChild(opt);
+        });
+        updateEstimate();
+        renderOrders(await api('/api/orders'));
+      } catch {
+        $('authCard').classList.remove('hidden');
+        $('appArea').classList.add('hidden');
+      }
+    }
+
+    $('loginBtn').onclick = () => doAuth('login');
+    $('regBtn').onclick = () => doAuth('register');
+    $('logoutBtn').onclick = async () => { await api('/api/auth/logout', { method: 'POST' }); boot(); };
+    $('serviceSel').onchange = updateEstimate;
+    $('orderQty').oninput = updateEstimate;
+    $('orderBtn').onclick = async () => {
+      $('orderMsg').textContent = '';
+      try {
+        const r = await api('/api/orders', {
+          method: 'POST',
+          body: JSON.stringify({
+            service_id: Number($('serviceSel').value),
+            link: $('orderLink').value.trim(),
+            quantity: Number($('orderQty').value),
+          }),
+        });
+        $('orderMsg').className = 'ok';
+        $('orderMsg').textContent = r.message || `Tạo đơn #${r.id} thành công (${r.status})`;
+        await boot();
+      } catch (e) {
+        $('orderMsg').className = 'err';
+        $('orderMsg').textContent = e.message;
+      }
+    };
+
+    boot();
+  </script>
+</body>
+</html>
