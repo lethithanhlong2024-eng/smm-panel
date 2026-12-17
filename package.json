@@ -1,0 +1,17 @@
+{
+  "name": "smm299",
+  "version": "1.0.0",
+  "private": true,
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2",
+    "cookie-parser": "^1",
+    "cors": "^2",
+    "dotenv": "^16",
+    "express": "^4",
+    "pg": "^8"
+  }
+}
